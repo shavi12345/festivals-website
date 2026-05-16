@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { useChat } from "@ai-sdk/react"
+import { DefaultChatTransport } from "ai"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { MessageCircle, X, Send, Sparkles, User, Bot } from "lucide-react"
@@ -97,8 +98,8 @@ export function Chatbot() {
                   >
                     <div
                       className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${message.role === "user"
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-accent text-accent-foreground"
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-accent text-accent-foreground"
                         }`}
                     >
                       {message.role === "user" ? (
@@ -109,8 +110,8 @@ export function Chatbot() {
                     </div>
                     <div
                       className={`max-w-[80%] rounded-2xl px-4 py-2 text-sm ${message.role === "user"
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-card text-card-foreground shadow-sm"
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-card text-card-foreground shadow-sm"
                         }`}
                     >
                       {message.parts.map((part, index) => {
