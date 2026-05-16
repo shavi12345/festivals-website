@@ -1,0 +1,421 @@
+import { useState, useRef, useCallback } from "react";
+
+const COLORS = {
+bg: "#0A0A0F",
+surface: "#13131A",
+card: "#1C1C27",
+border: "#2A2A3A",
+accent: "#6C63FF",
+accentLight: "#8B84FF",
+accentDim: "#2D2A5E",
+success: "#22D3A0",
+successDim: "#0D3D2E",
+warning: "#F59E0B",
+warningDim: "#3D2E0D",
+danger: "#F43F5E",
+dangerDim: "#3D0D1A",
+text: "#F0F0FF",
+muted: "#8888A8",
+subtle: "#555570",
+};
+
+const ScoreRing = ({ score, size = 72 }) => {
+const r = (size - 8) / 2;
+const circ = 2 * Math.PI * r;
+const dash = (score / 100) * circ;
+const color = score >= 75 ? COLORS.success : score >= 50 ? COLORS.warning : COLORS.danger;
+return (
+<svg width={size} height={size} style={{ transform: "rotate(-90deg)" }}>
+    <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={COLORS.border} strokeWidth={6} />
+    <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={6} strokeDasharray={`${dash}
+        ${circ}`} strokeLinecap="round" style={{ transition: "stroke-dasharray 0.8s ease" }} />
+    <text x={size / 2} y={size / 2 + 1} textAnchor="middle" dominantBaseline="middle" style={{ transform: `rotate(90deg)
+        translate(0, -${size}px)`, fontSize: 18, fontWeight: 700, fill: color, transformOrigin: `${size / 2}px ${size /
+        2}px` }} />
+</svg>
+);
+};
+
+const Badge = ({ label, match }) => {
+const bg = match === "strong" ? COLORS.successDim : match === "partial" ? COLORS.warningDim : COLORS.dangerDim;
+const color = match === "strong" ? COLORS.success : match === "partial" ? COLORS.warning : COLORS.danger;
+return (
+<span style={{ background: bg, color, border: `1px solid ${color}30`, borderRadius: 20, padding: "3px 10px" , fontSize:
+    12, fontWeight: 600, letterSpacing: 0.3 }}>
+    {label}
+</span>
+);
+};
+
+function parseAnalysis(raw) {
+try {
+const cleaned = raw.replace(/```json|```/g, "").trim();
+return JSON.parse(cleaned);
+} catch {
+return null;
+}
+}
+
+export default function ResumeScreener() {
+const [skills, setSkills] = useState([]);
+const [skillInput, setSkillInput] = useState("");
+const [resumes, setResumes] = useState([]);
+const [results, setResults] = useState([]);
+const [loading, setLoading] = useState(false);
+const [activeTab, setActiveTab] = useState("setup");
+const [selected, setSelected] = useState(null);
+const [progress, setProgress] = useState({ done: 0, total: 0 });
+const fileRef = useRef();
+
+const addSkill = () => {
+const s = skillInput.trim();
+if (s && !skills.includes(s)) setSkills([...skills, s]);
+setSkillInput("");
+};
+
+const removeSkill = (s) => setSkills(skills.filter((x) => x !== s));
+
+const handleFiles = (e) => {
+const files = Array.from(e.target.files);
+setResumes((prev) => [...prev, ...files.map((f) => ({ file: f, name: f.name }))]);
+};
+
+const readAsText = (file) =>
+new Promise((res) => {
+const r = new FileReader();
+r.onload = () => res(r.result);
+r.readAsText(file);
+});
+
+const analyzeAll = async () => {
+if (!skills.length || !resumes.length) return;
+setLoading(true);
+setActiveTab("results");
+setResults([]);
+setProgress({ done: 0, total: resumes.length });
+
+const out = [];
+for (let i = 0; i < resumes.length; i++) { const { file, name }=resumes[i]; let text="" ; try { text=await
+    readAsText(file); } catch { text="[Could not read file]" ; } const prompt=`You are an expert HR AI. Analyze this
+    resume against the required skills. Required skills: ${skills.join(", ")}
+
+Resume content:
+""" ${text.slice(0, 4000)} """
+
+Respond ONLY with valid JSON (no markdown, no explanation):
+{
+  " candidateName": "string or 'Unknown'" , "overallScore" : number (0-100), "recommendation" : "Strong Match"
+    | "Potential Match" | "Not a Match" , "summary" : "2-sentence summary" , "skillMatches" : [ { "skill" : "skill name"
+    , "match" : "strong" | "partial" | "missing" , "evidence" : "brief evidence or 'Not found'" } ], "strengths" :
+    ["strength1", "strength2" ], "gaps" : ["gap1", "gap2" ], "yearsExperience" : "estimated or 'Unknown'" }`; try {
+    const resp=await fetch("https://api.anthropic.com/v1/messages", { method: "POST" , headers: { "Content-Type"
+    : "application/json" }, body: JSON.stringify({ model: "claude-sonnet-4-20250514" , max_tokens: 1000, messages: [{
+    role: "user" , content: prompt }], }), }); const data=await resp.json(); const raw=data.content?.map((c)=> c.text ||
+    "").join("") || "";
+    const parsed = parseAnalysis(raw);
+    out.push({ fileName: name, ...(parsed || { candidateName: name, overallScore: 0, recommendation: "Error", summary:
+    "Could not parse response.", skillMatches: [], strengths: [], gaps: [] }) });
+    } catch {
+    out.push({ fileName: name, candidateName: name, overallScore: 0, recommendation: "Error", summary: "API error.",
+    skillMatches: [], strengths: [], gaps: [] });
+    }
+
+    setProgress({ done: i + 1, total: resumes.length });
+    setResults([...out]);
+    }
+
+    setLoading(false);
+    if (out.length) setSelected(0);
+    };
+
+    const sorted = [...results].sort((a, b) => b.overallScore - a.overallScore);
+    const sel = selected !== null ? sorted[selected] : null;
+
+    const scoreColor = (s) => s >= 75 ? COLORS.success : s >= 50 ? COLORS.warning : COLORS.danger;
+    const scoreDim = (s) => s >= 75 ? COLORS.successDim : s >= 50 ? COLORS.warningDim : COLORS.dangerDim;
+
+    return (
+    <div style={{ minHeight: "100vh" , background: COLORS.bg, color: COLORS.text,
+        fontFamily: "'Inter', 'Segoe UI', sans-serif" , padding: "0 0 48px" }}>
+        {/* Header */}
+        <div style={{ borderBottom: `1px solid ${COLORS.border}`, padding: "20px 32px" , display: "flex" ,
+            alignItems: "center" , gap: 16, background: COLORS.surface }}>
+            <div style={{ width: 36, height: 36, borderRadius: 10, background: COLORS.accentDim, display: "flex" ,
+                alignItems: "center" , justifyContent: "center" }}>
+                <svg width={20} height={20} fill="none" stroke={COLORS.accentLight} strokeWidth={2} viewBox="0 0 24 24">
+                    <path
+                        d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"
+                        strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+            </div>
+            <div>
+                <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: -0.3 }}>ResumeAI Screener</div>
+                <div style={{ fontSize: 12, color: COLORS.muted, marginTop: 1 }}>Skill-based AI resume analysis</div>
+            </div>
+            <div style={{ marginLeft: "auto" , display: "flex" , gap: 8 }}>
+                {["setup", "results"].map((t) => (
+                <button key={t} onClick={()=> setActiveTab(t)} style={{
+                    background: activeTab === t ? COLORS.accentDim : "transparent",
+                    color: activeTab === t ? COLORS.accentLight : COLORS.muted,
+                    border: `1px solid ${activeTab === t ? COLORS.accent : COLORS.border}`,
+                    borderRadius: 8, padding: "6px 16px", fontSize: 13, cursor: "pointer", fontWeight: 500,
+                    textTransform: "capitalize"
+                    }}>
+                    {t}{t === "results" && results.length ? ` (${results.length})` : ""}
+                </button>
+                ))}
+            </div>
+        </div>
+
+        <div style={{ maxWidth: 1200, margin: "0 auto" , padding: "32px 24px" }}>
+
+            {/* SETUP TAB */}
+            {activeTab === "setup" && (
+            <div style={{ display: "grid" , gridTemplateColumns: "1fr 1fr" , gap: 24 }}>
+                {/* Skills */}
+                <div style={{ background: COLORS.card, border: `1px solid ${COLORS.border}`, borderRadius: 16, padding:
+                    24 }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: COLORS.accentLight, marginBottom: 4 }}>REQUIRED
+                        SKILLS</div>
+                    <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: 20 }}>Type skills to screen
+                        candidates against</div>
+                    <div style={{ display: "flex" , gap: 8, marginBottom: 16 }}>
+                        <input value={skillInput} onChange={(e)=> setSkillInput(e.target.value)}
+                        onKeyDown={(e) => e.key === "Enter" && addSkill()}
+                        placeholder="e.g. React, Python, SQL..."
+                        style={{
+                        flex: 1, background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 10,
+                        color: COLORS.text, padding: "10px 14px", fontSize: 14, outline: "none"
+                        }}
+                        />
+                        <button onClick={addSkill} style={{ background: COLORS.accent, color: "#fff" , border: "none" ,
+                            borderRadius: 10, padding: "10px 18px" , fontSize: 14, fontWeight: 600, cursor: "pointer"
+                            }}>Add</button>
+                    </div>
+                    <div style={{ display: "flex" , flexWrap: "wrap" , gap: 8, minHeight: 48 }}>
+                        {skills.length === 0 && <span style={{ color: COLORS.subtle, fontSize: 13 }}>No skills added
+                            yet</span>}
+                        {skills.map((s) => (
+                        <span key={s} style={{ background: COLORS.accentDim, color: COLORS.accentLight, border: `1px
+                            solid ${COLORS.accent}40`, borderRadius: 20, padding: "5px 12px" , fontSize: 13, fontWeight:
+                            500, display: "flex" , alignItems: "center" , gap: 6 }}>
+                            {s}
+                            <span onClick={()=> removeSkill(s)} style={{ cursor: "pointer", opacity: 0.7, fontSize: 15,
+                                lineHeight: 1 }}>×</span>
+                        </span>
+                        ))}
+                    </div>
+                </div>
+
+                {/* Upload */}
+                <div style={{ background: COLORS.card, border: `1px solid ${COLORS.border}`, borderRadius: 16, padding:
+                    24 }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: COLORS.accentLight, marginBottom: 4 }}>RESUME
+                        UPLOADS</div>
+                    <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: 20 }}>Upload one or more resumes
+                        (TXT, PDF text)</div>
+                    <div onClick={()=> fileRef.current.click()}
+                        style={{
+                        border: `2px dashed ${COLORS.border}`, borderRadius: 12, padding: "28px 20px",
+                        textAlign: "center", cursor: "pointer", marginBottom: 16,
+                        transition: "border-color 0.2s"
+                        }}
+                        onMouseEnter={(e) => e.currentTarget.style.borderColor = COLORS.accent}
+                        onMouseLeave={(e) => e.currentTarget.style.borderColor = COLORS.border}
+                        >
+                        <div style={{ fontSize: 28, marginBottom: 8 }}>📄</div>
+                        <div style={{ fontSize: 14, color: COLORS.muted }}>Click to upload resumes</div>
+                        <div style={{ fontSize: 12, color: COLORS.subtle, marginTop: 4 }}>.txt, .pdf, .doc
+                            (text-readable)</div>
+                        <input ref={fileRef} type="file" multiple accept=".txt,.pdf,.doc,.docx" onChange={handleFiles}
+                            style={{ display: "none" }} />
+                    </div>
+                    {resumes.length > 0 && (
+                    <div style={{ display: "flex" , flexDirection: "column" , gap: 6 }}>
+                        {resumes.map((r, i) => (
+                        <div key={i} style={{ background: COLORS.surface, borderRadius: 8, padding: "8px 12px" ,
+                            fontSize: 13, display: "flex" , alignItems: "center" , gap: 8 }}>
+                            <span style={{ color: COLORS.accentLight }}>📄</span>
+                            <span style={{ flex: 1, overflow: "hidden" , textOverflow: "ellipsis" , whiteSpace: "nowrap"
+                                }}>{r.name}</span>
+                            <span onClick={()=> setResumes(resumes.filter((_, j) => j !== i))} style={{ color:
+                                COLORS.danger, cursor: "pointer", fontSize: 16 }}>×</span>
+                        </div>
+                        ))}
+                    </div>
+                    )}
+                </div>
+
+                {/* Run button */}
+                <div style={{ gridColumn: "span 2" , textAlign: "center" }}>
+                    <button onClick={analyzeAll} disabled={!skills.length || !resumes.length || loading} style={{
+                        background: skills.length && resumes.length && !loading ? COLORS.accent : COLORS.border, color:
+                        skills.length && resumes.length && !loading ? "#fff" : COLORS.muted, border: "none" ,
+                        borderRadius: 12, padding: "14px 40px" , fontSize: 16, fontWeight: 700, cursor: skills.length &&
+                        resumes.length && !loading ? "pointer" : "not-allowed" , letterSpacing: 0.3,
+                        transition: "background 0.2s" }}>
+                        {loading ? `Analyzing… (${progress.done}/${progress.total})` : `🔍 Analyze ${resumes.length ||
+                        0} Resume${resumes.length !== 1 ? "s" : ""}`}
+                    </button>
+                    {(!skills.length || !resumes.length) && (
+                    <div style={{ color: COLORS.subtle, fontSize: 13, marginTop: 10 }}>
+                        {!skills.length ? "Add at least one skill" : "Upload at least one resume"}
+                    </div>
+                    )}
+                </div>
+            </div>
+            )}
+
+            {/* RESULTS TAB */}
+            {activeTab === "results" && (
+            <div>
+                {results.length === 0 && !loading && (
+                <div style={{ textAlign: "center" , padding: "80px 0" , color: COLORS.muted }}>
+                    <div style={{ fontSize: 40, marginBottom: 16 }}>📊</div>
+                    <div>No results yet. Set up skills and upload resumes first.</div>
+                </div>
+                )}
+
+                {(results.length > 0 || loading) && (
+                <div style={{ display: "grid" , gridTemplateColumns: "300px 1fr" , gap: 20 }}>
+                    {/* Candidate list */}
+                    <div style={{ display: "flex" , flexDirection: "column" , gap: 10 }}>
+                        {loading && progress.done < progress.total && ( <div style={{ background: COLORS.card, border:
+                            `1px solid ${COLORS.border}`, borderRadius: 12, padding: "14px 16px" }}>
+                            <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: 8 }}>Analyzing resumes…</div>
+                            <div style={{ background: COLORS.border, borderRadius: 4, height: 4 }}>
+                                <div style={{ background: COLORS.accent, height: 4, borderRadius: 4, width:
+                                    `${(progress.done / progress.total) * 100}%`, transition: "width 0.4s" }} />
+                            </div>
+                            <div style={{ fontSize: 12, color: COLORS.subtle, marginTop: 6 }}>{progress.done} /
+                                {progress.total} done</div>
+                    </div>
+                    )}
+                    {sorted.map((r, i) => (
+                    <div key={i} onClick={()=> setSelected(i)}
+                        style={{
+                        background: selected === i ? COLORS.accentDim : COLORS.card,
+                        border: `1px solid ${selected === i ? COLORS.accent : COLORS.border}`,
+                        borderRadius: 12, padding: "14px 16px", cursor: "pointer", transition: "all 0.15s"
+                        }}
+                        >
+                        <div style={{ display: "flex" , justifyContent: "space-between" , alignItems: "flex-start" ,
+                            gap: 8 }}>
+                            <div>
+                                <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 2 }}>{r.candidateName ||
+                                    "Unknown"}</div>
+                                <div style={{ fontSize: 12, color: COLORS.muted, overflow: "hidden" ,
+                                    textOverflow: "ellipsis" , whiteSpace: "nowrap" , maxWidth: 160 }}>{r.fileName}
+                                </div>
+                            </div>
+                            <div style={{ background: scoreDim(r.overallScore), color: scoreColor(r.overallScore),
+                                border: `1px solid ${scoreColor(r.overallScore)}40`, borderRadius: 8,
+                                padding: "4px 10px" , fontSize: 14, fontWeight: 800, minWidth: 44, textAlign: "center"
+                                }}>
+                                {r.overallScore}
+                            </div>
+                        </div>
+                        <div style={{ marginTop: 8 }}>
+                            <span style={{ fontSize: 11, fontWeight: 600, padding: "3px 8px" , borderRadius: 6,
+                                background: r.recommendation==="Strong Match" ? COLORS.successDim :
+                                r.recommendation==="Potential Match" ? COLORS.warningDim : COLORS.dangerDim, color:
+                                r.recommendation==="Strong Match" ? COLORS.success :
+                                r.recommendation==="Potential Match" ? COLORS.warning : COLORS.danger, }}>
+                                {r.recommendation}
+                            </span>
+                        </div>
+                    </div>
+                    ))}
+                </div>
+
+                {/* Detail panel */}
+                {sel && (
+                <div style={{ background: COLORS.card, border: `1px solid ${COLORS.border}`, borderRadius: 16, padding:
+                    28 }}>
+                    <div style={{ display: "flex" , justifyContent: "space-between" , alignItems: "flex-start" ,
+                        marginBottom: 24 }}>
+                        <div>
+                            <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: -0.5 }}>{sel.candidateName ||
+                                "Unknown"}</div>
+                            <div style={{ fontSize: 13, color: COLORS.muted, marginTop: 2 }}>{sel.fileName} ·
+                                {sel.yearsExperience || "?"} exp.</div>
+                            <div style={{ marginTop: 10 }}>
+                                <span style={{ fontSize: 13, fontWeight: 700, padding: "5px 14px" , borderRadius: 20,
+                                    background: sel.recommendation==="Strong Match" ? COLORS.successDim :
+                                    sel.recommendation==="Potential Match" ? COLORS.warningDim : COLORS.dangerDim,
+                                    color: sel.recommendation==="Strong Match" ? COLORS.success :
+                                    sel.recommendation==="Potential Match" ? COLORS.warning : COLORS.danger, }}>
+                                    {sel.recommendation}
+                                </span>
+                            </div>
+                        </div>
+                        <div style={{ textAlign: "center" }}>
+                            <div style={{ width: 80, height: 80, borderRadius: "50%" , background:
+                                `conic-gradient(${scoreColor(sel.overallScore)} ${sel.overallScore * 3.6}deg,
+                                ${COLORS.border} 0)`, display: "flex" , alignItems: "center" , justifyContent: "center"
+                                }}>
+                                <div style={{ width: 62, height: 62, borderRadius: "50%" , background: COLORS.card,
+                                    display: "flex" , alignItems: "center" , justifyContent: "center" }}>
+                                    <span style={{ fontSize: 20, fontWeight: 800, color: scoreColor(sel.overallScore)
+                                        }}>{sel.overallScore}</span>
+                                </div>
+                            </div>
+                            <div style={{ fontSize: 11, color: COLORS.muted, marginTop: 4 }}>overall score</div>
+                        </div>
+                    </div>
+
+                    {sel.summary && (
+                    <div style={{ background: COLORS.surface, borderRadius: 10, padding: "14px 16px" , fontSize: 14,
+                        color: COLORS.muted, lineHeight: 1.6, marginBottom: 24 }}>
+                        {sel.summary}
+                    </div>
+                    )}
+
+                    {sel.skillMatches?.length > 0 && (
+                    <div style={{ marginBottom: 24 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.accentLight, marginBottom: 12 }}>
+                            SKILL ANALYSIS</div>
+                        <div style={{ display: "flex" , flexDirection: "column" , gap: 8 }}>
+                            {sel.skillMatches.map((sm, i) => (
+                            <div key={i} style={{ background: COLORS.surface, borderRadius: 10, padding: "12px 14px" ,
+                                display: "flex" , alignItems: "flex-start" , gap: 12 }}>
+                                <Badge label={sm.skill} match={sm.match} />
+                                <div style={{ fontSize: 13, color: COLORS.muted, flex: 1 }}>{sm.evidence}</div>
+                            </div>
+                            ))}
+                        </div>
+                    </div>
+                    )}
+
+                    <div style={{ display: "grid" , gridTemplateColumns: "1fr 1fr" , gap: 16 }}>
+                        {sel.strengths?.length > 0 && (
+                        <div style={{ background: COLORS.successDim, border: `1px solid ${COLORS.success}30`,
+                            borderRadius: 12, padding: "14px 16px" }}>
+                            <div style={{ fontSize: 12, fontWeight: 600, color: COLORS.success, marginBottom: 10 }}>✓
+                                STRENGTHS</div>
+                            {sel.strengths.map((s, i) => (
+                            <div key={i} style={{ fontSize: 13, color: "#AAFFD8" , marginBottom: 5 }}>• {s}</div>
+                            ))}
+                        </div>
+                        )}
+                        {sel.gaps?.length > 0 && (
+                        <div style={{ background: COLORS.dangerDim, border: `1px solid ${COLORS.danger}30`,
+                            borderRadius: 12, padding: "14px 16px" }}>
+                            <div style={{ fontSize: 12, fontWeight: 600, color: COLORS.danger, marginBottom: 10 }}>✗
+                                GAPS</div>
+                            {sel.gaps.map((g, i) => (
+                            <div key={i} style={{ fontSize: 13, color: "#FFB3C1" , marginBottom: 5 }}>• {g}</div>
+                            ))}
+                        </div>
+                        )}
+                    </div>
+                </div>
+                )}
+            </div>
+            )}
+        </div>
+        )}
+    </div>
+    </div>
+    );
+    }
